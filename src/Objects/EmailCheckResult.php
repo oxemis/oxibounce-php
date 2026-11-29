@@ -1,36 +1,105 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Oxemis\OxiBounce\Objects;
 
 use stdClass;
 
 /**
- * This class is used to help developpers.
- * It is mapped with the JSON returned by the API.
+ * Result of the check of one email address (GET /check, or one line of GET /list/{id}/results).
+ *
+ * While the status is PENDING, the result fields keep their default values
+ * ("" for strings, false for booleans).
+ *
+ * @see https://api.oxibounce.com/doc/#/check/get_check
  */
 class EmailCheckResult extends EmailCheck
 {
 
+    /** The tests indicate that the address is valid and works. */
     public const RESULT_OK = "OK";
+    /** The address does not work (or no longer works), or is classified as dangerous. */
     public const RESULT_KO = "KO";
-    public const RESULT_NOTSURE = "NOT_SURE";
+    /**
+     * Impossible to know whether the address works without really sending a message
+     * (see getReason(), e.g. REASON_ACCEPT_ALL).
+     *
+     * The value sent by the API is "NOTSURE" (versions up to 2.0.0 of this library
+     * wrongly used "NOT_SURE", which never matched).
+     */
+    public const RESULT_NOTSURE = "NOTSURE";
+    /** List results only: the line of the file was empty. */
+    public const RESULT_EMPTY = "EMPTY";
+    /** List results only: the list was stopped before this address was checked. */
+    public const RESULT_CANCELED = "CANCELED";
 
-    private string $result;
-    private string $domain;
-    private bool $isDisposable;
-    private bool $isFormatValid;
-    private bool $isFreemail;
-    private bool $isRisky;
-    private bool $isRobot;
-    private bool $isRole;
-    private string $mailSystem;
-    private string $reason;
-    private string $suggestion;
+    /** The address is valid. */
+    public const REASON_OK = "OK";
+    /** The server accepts every address of the domain, even invented ones (result NOTSURE, the address can be used). */
+    public const REASON_ACCEPT_ALL = "ACCEPT_ALL";
+    /** The recipient server says that the mailbox does not exist. */
+    public const REASON_DOES_NOT_EXIST = "ERR_DOESNOTEXIST";
+    /** The domain has no mail server. */
+    public const REASON_NO_MX = "ERR_NO_MX";
+    /** The address has an invalid format. */
+    public const REASON_INVALID_FORMAT = "ERR_INVALID_FORMAT";
+    /** Disposable address. */
+    public const REASON_DISPOSABLE = "ERR_DISPOSABLE";
+    /** Prefix of the codes of dangerous addresses (ERR_DONOTSEND_1, ERR_DONOTSEND_99…): do not send. */
+    public const REASON_DO_NOT_SEND_PREFIX = "ERR_DONOTSEND_";
+    /** The mail server of the domain is known as dangerous. */
+    public const REASON_MX_LISTED = "ERR_MX_LISTED";
+    /** Domain known to trap unsolicited emails. */
+    public const REASON_SVD = "ERR_SVD";
+    /** The recipient server did not answer our check. */
+    public const REASON_BL = "ERR_BL";
+    /** The server delays its answer on purpose (greylisting): the address is probably valid. */
+    public const REASON_GREYLIST = "ERR_GREYLIST";
+    /** The server refuses that its addresses are checked. */
+    public const REASON_CANT_CHECK_ONLINE = "ERR_CANTCHECKONLINE";
+    /** The server did not answer in time. */
+    public const REASON_TIMEOUT = "ERR_TIMEOUT";
+    /** Connection to the server impossible. */
+    public const REASON_CONNECTION = "ERR_CNX";
+    /** The server closed the connection before the end of the check. */
+    public const REASON_DISCONNECTED = "ERR_DISCONNECTED";
+    /** The tests could not conclude. */
+    public const REASON_NO_RESULT = "ERR_NORESULT";
+    /** A previous sending to this address already bounced. */
+    public const REASON_BOUNCE = "ERR_BOUNCE";
+    /** Temporary bounce (mailbox full, server unavailable). */
+    public const REASON_SOFT_BOUNCE = "ERR_SOFTBOUNCE";
+    /** Bounce of unknown cause. */
+    public const REASON_UNKNOWN_BOUNCE = "ERR_UNKNOWN_BOUNCE";
+    /** No test server was available. */
+    public const REASON_NO_SERVER_AVAILABLE = "ERR_NOSERVERAVAILABLE";
+    /** Internal error on OxiBounce side: the address was not judged. */
+    public const REASON_INTERNAL = "ERR_INTERNAL";
+    /** Prefix of the internal error codes (SYSERR_CANTCHECKONLINE, SYSERR_DISCONNECTED…). */
+    public const REASON_SYSTEM_ERROR_PREFIX = "SYSERR_";
+    /** List results only: the list was stopped before this address was checked. */
+    public const REASON_CANCELED = "CANCELED";
+    /** List results only: empty line. */
+    public const REASON_EMPTY = "EMPTY";
+
+    private string $result = '';
+    private string $domain = '';
+    private bool $isDisposable = false;
+    private bool $isFormatValid = false;
+    private bool $isFreemail = false;
+    private bool $isRisky = false;
+    private bool $isRobot = false;
+    private bool $isRole = false;
+    private string $mailSystem = '';
+    private string $reason = '';
+    private string $suggestion = '';
 
     /**
-     * Get the result of the test. Can be RESULT_OK, RESULT_KO or RESULT_NOTSURE
-     * The main test result (OK, KO, NOTSURE). For more details, see
-     * “getReason”.
+     * Get the result of the test: RESULT_OK, RESULT_KO or RESULT_NOTSURE
+     * (list results can also be RESULT_EMPTY or RESULT_CANCELED). "" while the test is PENDING.
+     * For more details, see getReason().
+     *
      * OK : The various tests performed by OxiBounce seem to indicate
      * that the address is valid and functional.
      * KO : The tests indicate that the address does not work (or no longer
@@ -49,9 +118,9 @@ class EmailCheckResult extends EmailCheck
         return $this->result;
     }
 
-    protected function setResult(string $result): void
+    protected function setResult(mixed $result): void
     {
-        $this->result = $result;
+        $this->result = strtoupper(trim(self::toString($result)));
     }
 
     /**
@@ -64,9 +133,9 @@ class EmailCheckResult extends EmailCheck
         return $this->domain;
     }
 
-    protected function setDomain(string $domain): void
+    protected function setDomain(mixed $domain): void
     {
-        $this->domain = $domain;
+        $this->domain = self::toString($domain);
     }
 
     /**
@@ -83,9 +152,9 @@ class EmailCheckResult extends EmailCheck
         return $this->isDisposable;
     }
 
-    protected function setIsDisposable(bool $isDisposable): void
+    protected function setIsDisposable(mixed $isDisposable): void
     {
-        $this->isDisposable = $isDisposable;
+        $this->isDisposable = self::toBool($isDisposable);
     }
 
     /**
@@ -98,9 +167,9 @@ class EmailCheckResult extends EmailCheck
         return $this->isFormatValid;
     }
 
-    protected function setIsFormatValid(bool $isFormatValid): void
+    protected function setIsFormatValid(mixed $isFormatValid): void
     {
-        $this->isFormatValid = $isFormatValid;
+        $this->isFormatValid = self::toBool($isFormatValid);
     }
 
     /**
@@ -114,9 +183,9 @@ class EmailCheckResult extends EmailCheck
         return $this->isFreemail;
     }
 
-    protected function setIsFreemail(bool $isFreemail): void
+    protected function setIsFreemail(mixed $isFreemail): void
     {
-        $this->isFreemail = $isFreemail;
+        $this->isFreemail = self::toBool($isFreemail);
     }
 
     /**
@@ -131,9 +200,9 @@ class EmailCheckResult extends EmailCheck
         return $this->isRisky;
     }
 
-    protected function setIsRisky(bool $isRisky): void
+    protected function setIsRisky(mixed $isRisky): void
     {
-        $this->isRisky = $isRisky;
+        $this->isRisky = self::toBool($isRisky);
     }
 
     /**
@@ -149,9 +218,9 @@ class EmailCheckResult extends EmailCheck
         return $this->isRobot;
     }
 
-    protected function setIsRobot(bool $isRobot): void
+    protected function setIsRobot(mixed $isRobot): void
     {
-        $this->isRobot = $isRobot;
+        $this->isRobot = self::toBool($isRobot);
     }
 
     /**
@@ -165,14 +234,14 @@ class EmailCheckResult extends EmailCheck
         return $this->isRole;
     }
 
-    protected function setIsRole(bool $isRole): void
+    protected function setIsRole(mixed $isRole): void
     {
-        $this->isRole = $isRole;
+        $this->isRole = self::toBool($isRole);
     }
 
     /**
      * Contains, if identified, the email system used by the owner of the
-     * email address.
+     * email address (e.g. "Microsoft"), else "".
      *
      * @return string
      */
@@ -181,14 +250,15 @@ class EmailCheckResult extends EmailCheck
         return $this->mailSystem;
     }
 
-    protected function setMailSystem(string $mailSystem): void
+    protected function setMailSystem(mixed $mailSystem): void
     {
-        $this->mailSystem = $mailSystem;
+        $this->mailSystem = self::toString($mailSystem);
     }
 
     /**
-     * The detailed reason for the result. Many codes are possibles.
-     * See : https://www.oxemis.com/docs/oxibounce_status_desc.pdf
+     * The detailed reason for the result (see the REASON_* constants), e.g.
+     * "ACCEPT_ALL" (domain that accepts every address), "ERR_DOESNOTEXIST", "ERR_NO_MX"…
+     * Full list: https://faq.oxemis.com/en/faq/oxibounce/documentation-oxibounce-return-codes
      *
      * @return string
      */
@@ -197,15 +267,15 @@ class EmailCheckResult extends EmailCheck
         return $this->reason;
     }
 
-    protected function setReason(string $reason): void
+    protected function setReason(mixed $reason): void
     {
-        $this->reason = $reason;
+        $this->reason = self::toString($reason);
     }
 
     /**
      * In case of an invalid address, OxiBounce will be able to suggest a
      * correction (gmial.com at the link of gmail.com for example). To be
-     * used with caution and manual validation of course.
+     * used with caution and manual validation of course. "" when there is none.
      *
      * @return string
      */
@@ -214,29 +284,40 @@ class EmailCheckResult extends EmailCheck
         return $this->suggestion;
     }
 
-    protected function setSuggestion(string $suggestion): void
+    protected function setSuggestion(mixed $suggestion): void
     {
-        $this->suggestion = $suggestion;
+        $this->suggestion = self::toString($suggestion);
     }
 
-    /** Mapping can't be done automatically cause the JSON structure has a sub part "ResultDetails" */
-    protected function myMapFromStdClass(stdClass $test)
+    /**
+     * Maps the "ResultDetails" sub-object (GET /check and list results).
+     * Every field is optional: a missing field keeps its default value.
+     */
+    protected function myMapFromStdClass(stdClass $test): void
     {
 
-        $this->setId($test->ID);
-        $this->setEmail($test->Email);
-        $this->setStatus($test->Status);
-        if ($test->Status == "DONE") {
-            $this->setResult($test->Result);
-            $this->setDomain($test->ResultDetails->Domain);
-            $this->setIsDisposable($test->ResultDetails->IsDisposable);
-            $this->setIsRisky($test->ResultDetails->IsRisky);
-            $this->setIsFormatValid($test->ResultDetails->IsFormatValid);
-            $this->setIsRobot($test->ResultDetails->IsRobot);
-            $this->setIsFreemail($test->ResultDetails->IsFreemail);
-            $this->setMailSystem($test->ResultDetails->MailSystem);
-            $this->setReason($test->ResultDetails->Reason);
-            $this->setSuggestion($test->ResultDetails->Suggestion);
+        $details = self::readField($test, 'ResultDetails', 'ResultDetail');
+        if (!$details instanceof stdClass) {
+            return;
+        }
+
+        $map = [
+            'setDomain' => ['Domain'],
+            'setIsDisposable' => ['IsDisposable'],
+            'setIsFormatValid' => ['IsFormatValid'],
+            'setIsFreemail' => ['IsFreemail'],
+            'setIsRisky' => ['IsRisky'],
+            'setIsRobot' => ['IsRobot'],
+            'setIsRole' => ['IsRole'],
+            'setMailSystem' => ['MailSystem', 'ResultMailSystem'],
+            'setReason' => ['Reason', 'ResultDetail'],
+            'setSuggestion' => ['Suggestion'],
+        ];
+        foreach ($map as $setter => $keys) {
+            $value = self::readField($details, ...$keys);
+            if ($value !== null) {
+                $this->{$setter}($value);
+            }
         }
 
     }

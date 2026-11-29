@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Oxemis\OxiBounce\Components;
 
 use Oxemis\OxiBounce\OxiBounceClient;
@@ -18,15 +20,18 @@ class UserAPI extends Component
     }
 
     /**
-     * Get informations about your account.
+     * Get informations about your account: email, remaining credits and
+     * last day of validity of the credits (inclusive, Paris time).
      *
-     * @return User             Current user information (see https://api.oxibounce.com/doc/#/user).
-     * @throws OxiBounceException
+     * Route: GET /user — https://api.oxibounce.com/doc/#/user/get_user
+     *
+     * @return User             Current user information.
+     * @throws OxiBounceException 401 when the API login / password are invalid, 0 on network error.
      */
     public function getUser(): User
     {
-        $o = $this->request("GET", "/user");
-        return (User::mapFromStdClass($o));
+        $o = $this->expectObject($this->request("GET", "/user"), "/user");
+        return User::mapFromStdClass($o);
     }
 
 }
