@@ -36,6 +36,9 @@ Compatible with 2.0.0: code written for 2.0.0 keeps working without any change.
 
 ### Fixed
 
+- `checkEmails()` keeps waiting when a poll fails for a transient reason (network error, timeout, 429, 5xx):
+  the next poll tries again, up to `CheckAPI::MAX_POLL_FAILURES` (5) consecutive failures. A 4xx error still
+  ends the wait at once. Before, one failed poll lost results the addresses were already charged for.
 - `ListAPI::getListResults()` always returned an empty array (it read a `result` key
   instead of `Result`).
 - `EmailCheckResult::RESULT_NOTSURE` was `"NOT_SURE"`, but the API sends `"NOTSURE"`: the

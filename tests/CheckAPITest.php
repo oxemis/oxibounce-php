@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Oxemis\OxiBounce\Tests;
 
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
+use Oxemis\OxiBounce\Components\CheckAPI;
 use Oxemis\OxiBounce\Objects\EmailCheck;
 use Oxemis\OxiBounce\Objects\EmailCheckResult;
 use Oxemis\OxiBounce\OxiBounceException;
@@ -180,6 +183,50 @@ final class CheckAPITest extends TestCase
 
         self::assertCount(3, $this->history, 'One POST, then one GET per second until the timeout');
         self::assertSame(EmailCheck::STATUS_PENDING, $results['a@example.com']->getStatus());
+    }
+
+    public function testCheckEmailsKeepsWaitingAfterTransientFailures(): void
+    {
+        $client = $this->client([
+            self::json([['ID' => 1, 'Email' => 'a@example.com']]),
+            self::error(502, 'Bad gateway'),
+            new ConnectException('Operation timed out', new Request('GET', '/check')),
+            self::json([self::doneCheck(1, 'a@example.com', 'OK')]),
+        ]);
+
+        $results = $client->checkAPI->checkEmails('a@example.com', 60);
+
+        self::assertSame([1.0, 1.0, 1.0], $this->sleeps, 'One poll per second, failures included');
+        self::assertSame(EmailCheckResult::RESULT_OK, $results['a@example.com']->getResult());
+    }
+
+    public function testCheckEmailsStopsOnAClientError(): void
+    {
+        $client = $this->client([
+            self::json([['ID' => 1, 'Email' => 'a@example.com']]),
+            self::error(401, 'Unauthorized'),
+        ]);
+
+        try {
+            $client->checkAPI->checkEmails('a@example.com', 60);
+            self::fail('No exception');
+        } catch (OxiBounceException $e) {
+            self::assertSame(401, $e->getHttpStatus());
+        }
+    }
+
+    public function testCheckEmailsGivesUpAfterTooManyFailures(): void
+    {
+        $failures = array_map(static fn (): mixed => self::error(503, 'Unavailable'), range(1, CheckAPI::MAX_POLL_FAILURES));
+        $client = $this->client(array_merge([self::json([['ID' => 1, 'Email' => 'a@example.com']])], $failures));
+
+        try {
+            $client->checkAPI->checkEmails('a@example.com');
+            self::fail('No exception');
+        } catch (OxiBounceException $e) {
+            self::assertSame(503, $e->getHttpStatus());
+            self::assertCount(CheckAPI::MAX_POLL_FAILURES, $this->sleeps);
+        }
     }
 
     public function testCheckEmailsWithMoreThan100Addresses(): void

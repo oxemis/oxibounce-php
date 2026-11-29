@@ -18,6 +18,10 @@ use Oxemis\OxiBounce\Objects\EmailCheckResult;
 class CheckAPI extends Component
 {
 
+    /** Consecutive transient failures tolerated while checkEmails() waits for the results. */
+    public const MAX_POLL_FAILURES = 5;
+
+
     public function __construct(OxiBounceClient $apiClient)
     {
         parent::__construct($apiClient);
@@ -148,6 +152,9 @@ class CheckAPI extends Component
 
         $start = microtime(true);
         $waited = 0.0;
+        $results = [];
+        $failures = 0;
+        $lastError = null;
 
         do {
 
@@ -155,23 +162,35 @@ class CheckAPI extends Component
             $this->transport()->sleep(1.0);
             $waited += 1.0;
 
-            // Get the results
-            $results = $this->getCheckResultAsync($tests);
-
-            // Check if all is done
-            $done = true;
-            foreach ($results as $result) {
-                if ($result->getStatus() === EmailCheck::STATUS_PENDING) {
-                    // At least one pending job
-                    $done = false;
-                    break;
+            // Get the results. A transient failure (network error, timeout, 429, 5xx) does not end
+            // the wait: the addresses are already charged, the next poll will try again.
+            $done = false;
+            try {
+                $results = $this->getCheckResultAsync($tests);
+                $failures = 0;
+                $done = true;
+                foreach ($results as $result) {
+                    if ($result->getStatus() === EmailCheck::STATUS_PENDING) {
+                        // At least one pending job
+                        $done = false;
+                        break;
+                    }
                 }
+            } catch (OxiBounceException $e) {
+                if (!self::isTransientFailure($e) || ++$failures >= self::MAX_POLL_FAILURES) {
+                    throw $e;
+                }
+                $lastError = $e;
             }
 
             // If the jobs are not completed and a timeout is specified
             if (!$done && $timeout > 0) {
                 $elapsed = max(microtime(true) - $start, $waited);
                 if ($elapsed >= $timeout) {
+                    if ($results === [] && $lastError !== null) {
+                        // Nothing could be read at all
+                        throw $lastError;
+                    }
                     // Timeout is reached: we consider that the job is complete
                     $done = true;
                 }
@@ -205,6 +224,13 @@ class CheckAPI extends Component
             }
         }
         return $result;
+    }
+
+    /** Network error, timeout, 429 or 5xx: worth polling again. */
+    private static function isTransientFailure(OxiBounceException $e): bool
+    {
+        $status = $e->getHttpStatus();
+        return $e->isNetworkError() || $status === 429 || ($status !== null && $status >= 500);
     }
 
 }
